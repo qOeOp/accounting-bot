@@ -1,6 +1,7 @@
 package accountingbot
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 type Config struct {
 	TelegramChatID   string
 	TelegramSecret   string
+	TelegramBotToken string
 	CozeWorkflowURL  string
 	CozeAuthToken    string
 	CozeWorkflowID   string
@@ -72,6 +74,15 @@ type Decision struct {
 	Reason string `json:"reason"`
 }
 
+type AccountingRecord struct {
+	ParseStatus  string
+	ParseSource  string
+	Account      string
+	Amount       float64
+	ActivityName string
+	Level        string
+}
+
 type Rule struct {
 	Name  string
 	Match func(MessageContext) bool
@@ -127,12 +138,6 @@ var KeepRules = []Rule{
 		Name: "key_value_block",
 		Match: func(ctx MessageContext) bool {
 			return IsKeyValueBlock(ctx.CleanedText)
-		},
-	},
-	{
-		Name: "plain_text",
-		Match: func(ctx MessageContext) bool {
-			return ctx.CleanedText != ""
 		},
 	},
 }
@@ -218,7 +223,7 @@ func IsKeyValueBlock(text string) bool {
 		}
 	}
 
-	return keyValueLineCount >= 2 && float64(keyValueLineCount)/float64(len(meaningfulLines)) >= 0.6
+	return keyValueLineCount >= 1
 }
 
 func IsKeyValueLine(line string) bool {
@@ -236,7 +241,7 @@ func IsServiceMessage(message *TelegramMessage) bool {
 
 func BuildCozePayload(update TelegramUpdate, picked PickedMessage, cleanedText string, decision Decision) map[string]any {
 	if decision.Action == "" {
-		decision = Decision{Action: "forward", Reason: "plain_text"}
+		decision = Decision{Action: "forward", Reason: "key_value_block"}
 	}
 
 	return map[string]any{
@@ -281,6 +286,70 @@ func BuildCozeRequestBody(cfg Config, payload map[string]any) map[string]any {
 			"chat_id":          valueToString(chat["id"]),
 			"message_id":       valueToString(message["message_id"]),
 		},
+	}
+}
+
+func ExtractAccountingRecord(raw string) (AccountingRecord, bool) {
+	payload := firstObject(raw)
+	if payload == nil {
+		return AccountingRecord{}, false
+	}
+
+	if data := objectFromAny(payload["data"]); data != nil {
+		payload = data
+	}
+	if output := objectFromAny(payload["output"]); output != nil {
+		payload = output
+	}
+
+	parseStatus := strings.TrimSpace(valueToString(payload["parse_status"]))
+	if parseStatus != "standard_ok" && parseStatus != "llm_ok" {
+		return AccountingRecord{}, false
+	}
+
+	account := strings.TrimSpace(valueToString(payload["account"]))
+	activityName := strings.TrimSpace(valueToString(payload["activity_name"]))
+	level := strings.TrimSpace(valueToString(payload["level"]))
+	amount, ok := valueToFloat(payload["amount"])
+	if !ok || account == "" || activityName == "" || level == "" {
+		return AccountingRecord{}, false
+	}
+
+	parseSource := strings.TrimSpace(valueToString(payload["parse_source"]))
+	if parseSource == "" {
+		if parseStatus == "standard_ok" {
+			parseSource = "standard_rule"
+		} else {
+			parseSource = "llm_fallback"
+		}
+	}
+
+	return AccountingRecord{
+		ParseStatus:  parseStatus,
+		ParseSource:  parseSource,
+		Account:      account,
+		Amount:       amount,
+		ActivityName: activityName,
+		Level:        level,
+	}, true
+}
+
+func firstObject(raw string) map[string]any {
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		return nil
+	}
+	return decoded
+}
+
+func objectFromAny(value any) map[string]any {
+	switch typed := value.(type) {
+	case map[string]any:
+		return typed
+	case string:
+		return firstObject(typed)
+	default:
+		return nil
 	}
 }
 
@@ -353,5 +422,25 @@ func valueToString(value any) string {
 		return strconv.FormatInt(typed, 10)
 	default:
 		return strings.TrimSpace(fmt.Sprint(typed))
+	}
+}
+
+func valueToFloat(value any) (float64, bool) {
+	switch typed := value.(type) {
+	case float64:
+		return typed, true
+	case int:
+		return float64(typed), true
+	case int64:
+		return float64(typed), true
+	case string:
+		cleaned := strings.TrimSpace(typed)
+		if cleaned == "" {
+			return 0, false
+		}
+		parsed, err := strconv.ParseFloat(cleaned, 64)
+		return parsed, err == nil
+	default:
+		return 0, false
 	}
 }
