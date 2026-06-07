@@ -1,0 +1,14 @@
+name = "accounting-bot-worker"
+main = "src/index.js"
+compatibility_date = "2026-06-07"
+
+[[kv_namespaces]]
+binding = "DEDUPE_KV"
+id = "replace_with_kv_namespace_id"
+preview_id = "replace_with_preview_kv_namespace_id"
+
+[vars]
+DEDUPE_TTL_SECONDS = "172800"
+
+[build]
+command = "bash scripts/build-wasm.sh"
