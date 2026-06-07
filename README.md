@@ -11,6 +11,11 @@ Telegram 群消息
 ```
 
 Coze Workflow 继续负责结构化解析、LLM 兜底和写入表格。
+Worker 也会把 Coze 成功返回的四列表结果写入 Cloudflare D1，供 `/csv` 命令导出。
+
+完整部署、迁移、更新和排障步骤见 [docs/RUNBOOK.md](docs/RUNBOOK.md)。
+Coze 节点配置、规则解析代码和 LLM 提示词见 [docs/COZE_WORKFLOW.md](docs/COZE_WORKFLOW.md)。
+开发记录见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 ## Worker 做什么
 
@@ -20,6 +25,8 @@ Coze Workflow 继续负责结构化解析、LLM 兜底和写入表格。
 - 明确保留多行键值对消息，例如 `平台名称：保利体育`、`会员账号: qqaazz123`
 - 清洗文本：去掉不可见字符、统一换行、修剪首尾空白
 - 把可能有用的消息转发给 Coze Workflow
+- 保存 Coze 成功解析后的四列表记录到 Cloudflare D1
+- 支持 Telegram 调试命令：`/status`、`/inspect`、`/last`、`/csv`
 
 ## Go 实现
 
@@ -36,7 +43,7 @@ Coze Workflow 继续负责结构化解析、LLM 兜底和写入表格。
 过滤规则在 `worker.go`。
 
 - `DropRules`：先执行，只放明显无用的硬丢弃规则
-- `KeepRules`：后执行，当前优先识别多行键值对，然后保留普通文本
+- `KeepRules`：后执行，只保留至少 2 行且至少 1 行是中/英文冒号键值对的消息
 
 新增规则时，在对应数组里加一个 `{ name, match }` 对象即可，不需要改 webhook 主流程。
 
@@ -49,10 +56,18 @@ wrangler kv namespace create DEDUPE_KV
 wrangler kv namespace create DEDUPE_KV --preview
 ```
 
+创建 D1，并把返回的 database id 填到 `wrangler.toml`：
+
+```bash
+wrangler d1 create accounting-bot-db
+wrangler d1 migrations apply accounting-bot-db --remote
+```
+
 设置变量和密钥：
 
 ```bash
 wrangler secret put TELEGRAM_SECRET_TOKEN
+wrangler secret put TELEGRAM_BOT_TOKEN
 wrangler secret put COZE_AUTH_TOKEN
 wrangler secret put COZE_WORKFLOW_URL
 ```
