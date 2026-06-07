@@ -4,8 +4,13 @@ compatibility_date = "2026-06-07"
 
 [[kv_namespaces]]
 binding = "DEDUPE_KV"
-id = "replace_with_kv_namespace_id"
-preview_id = "replace_with_preview_kv_namespace_id"
+id = "a306cf6e95324bde841d45e3c46af753"
+preview_id = "a473f37052b14d19acd3add11a889da4"
+
+[[d1_databases]]
+binding = "ACCOUNTING_DB"
+database_name = "accounting-bot-db"
+database_id = "fb46476e-e43b-452e-b19c-4940b4b0c17f"
 
 [vars]
 DEDUPE_TTL_SECONDS = "172800"
